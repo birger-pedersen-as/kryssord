@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>BP-kryssord – jul 2026</title>
+<style>
+  :root { --gul:#f5c400; --sort:#1d1d1b; --lys:#fff7cc; --aktiv:#ffe066; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:Segoe UI, Arial, sans-serif; color:var(--sort); background:#f4f4f2; }
+  header { background:var(--gul); padding:14px 16px 10px; }
+  header h1 { margin:0; font-size:26px; font-weight:800; letter-spacing:.02em; }
+  header p { margin:2px 0 0; font-size:15px; }
+  main { max-width:620px; margin:0 auto; padding:10px 10px 40px; }
+  .hint { font-size:14px; margin:6px 2px 10px; color:#444; }
+  #clue { position:sticky; top:0; z-index:5; background:var(--sort); color:#fff; padding:10px 12px;
+          border-radius:8px; font-size:16px; min-height:44px; margin-bottom:8px; }
+  #clue b { color:var(--gul); margin-right:6px; }
+  #grid { display:grid; gap:0; margin:0 auto; touch-action:manipulation; user-select:none; }
+  .c { position:relative; aspect-ratio:1/1; }
+  .c.on { background:#fff; outline:1px solid var(--sort); z-index:1; }
+  .c.on.word { background:var(--lys); }
+  .c.on.cur { background:var(--aktiv); }
+  .c .n { position:absolute; top:1px; left:2px; font-size:8px; line-height:1; pointer-events:none; }
+  .c .l { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+          font-weight:700; font-size:clamp(12px, 4vw, 20px); pointer-events:none; text-transform:uppercase; }
+  #kb { position:absolute; left:-9999px; top:0; width:1px; height:1px; opacity:0; font-size:16px; }
+  h2 { font-size:17px; margin:18px 2px 6px; }
+  ol.clues { list-style:none; padding:0; margin:0; font-size:15px; }
+  ol.clues li { padding:6px 8px; border-radius:6px; cursor:pointer; }
+  ol.clues li.sel { background:var(--aktiv); }
+  ol.clues li.done { color:#777; }
+  ol.clues li span { font-weight:700; display:inline-block; min-width:26px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  @media (max-width:520px) { .cols { grid-template-columns:1fr; } }
+  .box { background:#fff; border-radius:10px; padding:12px; margin-top:16px; }
+  label { display:block; font-size:14px; margin:8px 0 3px; }
+  input.f { width:100%; font-size:16px; padding:10px; border:1px solid #bbb; border-radius:6px; }
+  button.send { margin-top:14px; width:100%; font-size:18px; font-weight:700; padding:14px; border:0;
+                border-radius:8px; background:var(--sort); color:var(--gul); }
+  button.send:disabled { opacity:.5; }
+  #msg { margin-top:10px; font-size:15px; }
+  .ok { color:#0a6b2d; } .err { color:#b00020; }
+</style>
+</head>
+<body>
+<header><h1>BP-KRYSSORD</h1><p>Hvor godt kjenner du BP?</p></header>
+<main>
+  <p class="hint">Trykk på en rute og skriv. Trykk på samme rute igjen for å bytte mellom vannrett og loddrett. Svarene lagres på telefonen til du sender inn.</p>
+  <div id="clue">Trykk på en rute for å starte</div>
+  <div id="grid"></div>
+  <input id="kb" type="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" inputmode="text">
+  <div class="cols">
+    <div><h2>Vannrett</h2><ol class="clues" id="across"></ol></div>
+    <div><h2>Loddrett</h2><ol class="clues" id="down"></ol></div>
+  </div>
+  <div class="box">
+    <label for="navn">Navn</label><input class="f" id="navn" autocomplete="name">
+    <label for="tlf">Telefon (så vi kan nå vinneren)</label><input class="f" id="tlf" type="tel" autocomplete="tel">
+    <button class="send" id="send">Send inn svarene</button>
+    <div id="msg"></div>
+  </div>
+</main>
+<script>
+// Grid layout only: start cell, direction and length. No answers are stored in this page.
+const WORDS = [
+  {n:5,  d:"a", r:5,  c:8,  len:8,  clue:"Godt håndverk og et resultat vi kan stå inne for."},
+  {n:6,  d:"a", r:6,  c:0,  len:5,  clue:"Jentene, på trøndersk."},
+  {n:9,  d:"a", r:9,  c:8,  len:7,  clue:"Vi står sammen og spiller hverandre gode."},
+  {n:10, d:"a", r:11, c:0,  len:11, clue:"Den kunden helst vil velge."},
+  {n:13, d:"a", r:11, c:12, len:5,  clue:"Slik skal det føles å være på jobb."},
+  {n:14, d:"a", r:13, c:1,  len:12, clue:"Åpen og imøtekommende, med plass til alle."},
+  {n:15, d:"a", r:15, c:0,  len:11, clue:"Skikker vi tar vare på og fører videre."},
+  {n:1,  d:"d", r:0,  c:1,  len:9,  clue:"De vi jobber sammen med."},
+  {n:2,  d:"d", r:3,  c:11, len:3,  clue:"Den mest synlige fargen i BP-profilen."},
+  {n:3,  d:"d", r:4,  c:14, len:6,  clue:"Uttrykk for en ekte og pålitelig person (2 ord)."},
+  {n:4,  d:"d", r:5,  c:3,  len:7,  clue:"De nærmeste – eller følelsen av å høre til i BP."},
+  {n:7,  d:"d", r:7,  c:5,  len:5,  clue:"Det som får fram latteren på byggeplassen."},
+  {n:8,  d:"d", r:7,  c:12, len:8,  clue:"Følelsen når vi ser hva vi har fått til."},
+  {n:11, d:"d", r:11, c:4,  len:6,  clue:"Å kunne stole på hverandre."},
+  {n:12, d:"d", r:11, c:8,  len:5,  clue:"Gutta, på trøndersk."},
+];
+// Microsoft Forms target: pre-filled link (pre-fill must be enabled in the form).
+const FORM = {"base": "https://forms.cloud.microsoft/pages/responsepage.aspx", "query": "id=lYGagWhJfEi7cszsmNP6oloY1uxa2VlNnoj4SO9qQ7JUMzFNWkFIRVlHQjM3TE1DNlNRWkswTlBaUi4u", "navn": "r78835cb358834602b1d68427bf796a2a", "tlf": "r99515081b41e447faa2f18b2c1a8444e", "q": {"a5": "rb549049e95d3419c8b2b37743f444b74", "a6": "r08ddb85c73ca4ad0b0780d8fde2cd047", "a9": "rf67079db80b24b2683307b960e5d5e63", "a10": "r41732b8929c741a69ca221b66f2723ab", "a13": "r74d7dd62ce1c425b9dbd21a30d04fe46", "a14": "r55ce03c2ce8f4a95a0f1be7e6a6a3bf3", "a15": "r344ef460d05e4c94b1651546354f4dc5", "d1": "r6640aa27fe584af6852220ee78d51436", "d2": "r0779a6c13c794a6a9edbae5f2c500d22", "d3": "r8b7a78ab492f4615ac0923474880bfbe", "d4": "r0280589cabb94f80b2eeb43d4222d340", "d7": "r97f8c1da6b5045569dbf39de98b4f52f", "d8": "r4d1d107cb5ff41bdab8fe445691d3641", "d11": "ree8213787e0a453290d5678434af3c29", "d12": "rf5c01d66fa6a4ce6840fe1dcd42b9d9b"}};
+
+const ROWS = 17, COLS = 17, KEY = "bp-kryssord-2026";
+const cells = {};           // "r,c" -> {el, words:[i..], letter}
+WORDS.forEach((w, i) => {
+  for (let k = 0; k < w.len; k++) {
+    const r = w.r + (w.d === "d" ? k : 0), c = w.c + (w.d === "a" ? k : 0), id = r + "," + c;
+    (cells[id] ||= {r, c, words: [], letter: ""}).words.push(i);
+  }
+});
+const grid = document.getElementById("grid");
+grid.style.gridTemplateColumns = `repeat(${COLS}, 1fr)`;
+grid.style.width = "min(100%, 600px)";
+const starts = {};
+WORDS.forEach(w => { starts[w.r + "," + w.c] = w.n; });
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+  const d = document.createElement("div"), id = r + "," + c;
+  d.className = "c";
+  if (cells[id]) {
+    d.classList.add("on");
+    d.innerHTML = (starts[id] ? `<span class="n">${starts[id]}</span>` : "") + `<span class="l"></span>`;
+    cells[id].el = d;
+    d.addEventListener("click", () => tap(id));
+  }
+  grid.appendChild(d);
+}
+// clue lists
+const lists = {a: document.getElementById("across"), d: document.getElementById("down")};
+WORDS.forEach((w, i) => {
+  const li = document.createElement("li");
+  li.innerHTML = `<span>${w.n}.</span>${w.clue} (${w.len})`;
+  li.addEventListener("click", () => { cur = {w: i, k: firstEmpty(i)}; focusKb(); render(); grid.scrollIntoView({behavior: "smooth"}); });
+  w.li = li; lists[w.d].appendChild(li);
+});
+
+let cur = null;  // {w: word index, k: position in word}
+const kb = document.getElementById("kb");
+function cellAt(i, k) { const w = WORDS[i]; return (w.r + (w.d === "d" ? k : 0)) + "," + (w.c + (w.d === "a" ? k : 0)); }
+function firstEmpty(i) { for (let k = 0; k < WORDS[i].len; k++) if (!cells[cellAt(i, k)].letter) return k; return 0; }
+function tap(id) {
+  const ws = cells[id].words;
+  if (cur && cellAt(cur.w, cur.k) === id && ws.length > 1) {
+    const other = ws.find(i => i !== cur.w); cur = {w: other, k: posIn(other, id)};
+  } else {
+    const keep = cur && ws.includes(cur.w) ? cur.w : ws[0]; cur = {w: keep, k: posIn(keep, id)};
+  }
+  focusKb(); render();
+}
+function posIn(i, id) { for (let k = 0; k < WORDS[i].len; k++) if (cellAt(i, k) === id) return k; return 0; }
+function focusKb() { kb.value = " "; kb.focus({preventScroll: true}); }
+function setLetter(ch) {
+  if (!cur) return;
+  cells[cellAt(cur.w, cur.k)].letter = ch;
+  if (cur.k < WORDS[cur.w].len - 1) cur.k++;
+  save(); render();
+}
+function back() {
+  if (!cur) return;
+  const id = cellAt(cur.w, cur.k);
+  if (cells[id].letter) cells[id].letter = "";
+  else if (cur.k > 0) { cur.k--; cells[cellAt(cur.w, cur.k)].letter = ""; }
+  save(); render();
+}
+kb.addEventListener("input", () => {
+  const v = kb.value;
+  if (v.length === 0) back();
+  else {
+    const chars = v.replace(/^ /, "").toUpperCase().replace(/[^A-ZÆØÅ]/g, "");
+    for (const ch of chars) setLetter(ch);
+  }
+  kb.value = " ";
+});
+kb.addEventListener("keydown", e => {
+  if (!cur) return;
+  const map = {ArrowRight: ["a", 1], ArrowLeft: ["a", -1], ArrowDown: ["d", 1], ArrowUp: ["d", -1]};
+  if (map[e.key]) {
+    e.preventDefault();
+    const [dir, s] = map[e.key], id = cellAt(cur.w, cur.k);
+    const [r, c] = id.split(",").map(Number);
+    const nid = dir === "a" ? r + "," + (c + s) : (r + s) + "," + c;
+    if (cells[nid]) {
+      const w = cells[nid].words.find(i => WORDS[i].d === dir) ?? cells[nid].words[0];
+      cur = {w, k: posIn(w, nid)}; render();
+    }
+  } else if (e.key === "Backspace" && kb.value === " ") { e.preventDefault(); back(); }
+});
+function word(i) { let s = ""; for (let k = 0; k < WORDS[i].len; k++) s += cells[cellAt(i, k)].letter || ""; return s; }
+function render() {
+  for (const id in cells) {
+    const x = cells[id]; x.el.querySelector(".l").textContent = x.letter;
+    x.el.classList.toggle("word", !!cur && x.words.includes(cur.w));
+    x.el.classList.toggle("cur", !!cur && cellAt(cur.w, cur.k) === id);
+  }
+  WORDS.forEach((w, i) => {
+    w.li.classList.toggle("sel", !!cur && cur.w === i);
+    w.li.classList.toggle("done", word(i).length === w.len);
+  });
+  const c = document.getElementById("clue");
+  if (cur) { const w = WORDS[cur.w]; c.innerHTML = `<b>${w.n} ${w.d === "a" ? "vannrett" : "loddrett"}</b>${w.clue} (${w.len})`; }
+}
+function save() {
+  const o = {}; for (const id in cells) if (cells[id].letter) o[id] = cells[id].letter;
+  try { localStorage.setItem(KEY, JSON.stringify({o, navn: navn.value, tlf: tlf.value})); } catch (e) {}
+}
+const navn = document.getElementById("navn"), tlf = document.getElementById("tlf");
+try {
+  const s = JSON.parse(localStorage.getItem(KEY) || "{}");
+  for (const id in (s.o || {})) if (cells[id]) cells[id].letter = s.o[id];
+  navn.value = s.navn || ""; tlf.value = s.tlf || "";
+} catch (e) {}
+navn.addEventListener("input", save); tlf.addEventListener("input", save);
+render();
+
+document.getElementById("send").addEventListener("click", () => {
+  const msg = document.getElementById("msg");
+  if (!navn.value.trim() || !tlf.value.trim()) { msg.className = "err"; msg.textContent = "Skriv navn og telefonnummer før du sender."; return; }
+  const empty = WORDS.filter((w, i) => word(i).length < w.len).length;
+  if (empty && !confirm(`${empty} ord er ikke fylt ut. Vil du sende likevel?`)) return;
+  if (!FORM) { msg.className = "err"; msg.textContent = "Innsending er ikke satt opp ennå."; return; }
+  // Build a pre-filled Microsoft Forms link; the respondent confirms with Send in Forms.
+  // Forms expects text values in double quotes and does not decode "+" as space, so use encodeURIComponent.
+  const val = s => encodeURIComponent('"' + s.replace(/"/g, "") + '"');
+  const parts = [FORM.query, FORM.navn + "=" + val(navn.value.trim()), FORM.tlf + "=" + val(tlf.value.trim())];
+  WORDS.forEach((w, i) => { const q = FORM.q[w.d + w.n]; if (q) parts.push(q + "=" + val(word(i))); });
+  msg.className = "ok";
+  msg.textContent = "Åpner skjemaet med svarene dine. Trykk Send nederst der for å levere.";
+  location.href = FORM.base + "?" + parts.join("&");
+});
+</script>
+</body>
+</html>
