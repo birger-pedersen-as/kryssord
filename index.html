@@ -57,6 +57,7 @@
   <div class="box">
     <label for="navn">Navn</label><input class="f" id="navn" autocomplete="name">
     <label for="tlf">Telefon (så vi kan nå vinneren)</label><input class="f" id="tlf" type="tel" autocomplete="tel">
+    <div id="status" class="hint"></div>
     <button class="send" id="send">Send inn svarene</button>
     <div id="msg"></div>
   </div>
@@ -80,6 +81,8 @@ const WORDS = [
   {n:11, d:"d", r:11, c:4,  len:6,  clue:"Å kunne stole på hverandre."},
   {n:12, d:"d", r:11, c:8,  len:5,  clue:"Gutta, på trøndersk."},
 ];
+// Relay (Cloudflare Worker, worker.js) that forwards answers to Forms. Empty = fall back to pre-filled link.
+const RELAY = "https://bp-kryssord.tomas-heglum.workers.dev";
 // Microsoft Forms target: pre-filled link (pre-fill must be enabled in the form).
 const FORM = {"base": "https://forms.cloud.microsoft/pages/responsepage.aspx", "query": "id=lYGagWhJfEi7cszsmNP6oloY1uxa2VlNnoj4SO9qQ7JUMzFNWkFIRVlHQjM3TE1DNlNRWkswTlBaUi4u", "navn": "r78835cb358834602b1d68427bf796a2a", "tlf": "r99515081b41e447faa2f18b2c1a8444e", "q": {"a5": "rb549049e95d3419c8b2b37743f444b74", "a6": "r08ddb85c73ca4ad0b0780d8fde2cd047", "a9": "rf67079db80b24b2683307b960e5d5e63", "a10": "r41732b8929c741a69ca221b66f2723ab", "a13": "r74d7dd62ce1c425b9dbd21a30d04fe46", "a14": "r55ce03c2ce8f4a95a0f1be7e6a6a3bf3", "a15": "r344ef460d05e4c94b1651546354f4dc5", "d1": "r6640aa27fe584af6852220ee78d51436", "d2": "r0779a6c13c794a6a9edbae5f2c500d22", "d3": "r8b7a78ab492f4615ac0923474880bfbe", "d4": "r0280589cabb94f80b2eeb43d4222d340", "d7": "r97f8c1da6b5045569dbf39de98b4f52f", "d8": "r4d1d107cb5ff41bdab8fe445691d3641", "d11": "ree8213787e0a453290d5678434af3c29", "d12": "rf5c01d66fa6a4ce6840fe1dcd42b9d9b"}};
 
@@ -178,36 +181,58 @@ function render() {
     w.li.classList.toggle("sel", !!cur && cur.w === i);
     w.li.classList.toggle("done", word(i).length === w.len);
   });
+  const missing = WORDS.filter((w, i) => word(i).length < w.len).length;
+  document.getElementById("status").textContent = missing ? `${missing} av ${WORDS.length} ord er ikke fylt ut. Du kan sende likevel.` : "Alle ord er fylt ut.";
   const c = document.getElementById("clue");
   if (cur) { const w = WORDS[cur.w]; c.innerHTML = `<b>${w.n} ${w.d === "a" ? "vannrett" : "loddrett"}</b>${w.clue} (${w.len})`; }
 }
 function save() {
   const o = {}; for (const id in cells) if (cells[id].letter) o[id] = cells[id].letter;
-  try { localStorage.setItem(KEY, JSON.stringify({o, navn: navn.value, tlf: tlf.value})); } catch (e) {}
+  try { localStorage.setItem(KEY, JSON.stringify({o, navn: navn.value, tlf: tlf.value, start: started, sent})); } catch (e) {}
 }
 const navn = document.getElementById("navn"), tlf = document.getElementById("tlf");
+let started = new Date().toISOString(), sent = false;
 try {
   const s = JSON.parse(localStorage.getItem(KEY) || "{}");
+  if (s.start) started = s.start;
+  sent = !!s.sent;
   for (const id in (s.o || {})) if (cells[id]) cells[id].letter = s.o[id];
   navn.value = s.navn || ""; tlf.value = s.tlf || "";
 } catch (e) {}
 navn.addEventListener("input", save); tlf.addEventListener("input", save);
 render();
 
-document.getElementById("send").addEventListener("click", () => {
-  const msg = document.getElementById("msg");
-  if (!navn.value.trim() || !tlf.value.trim()) { msg.className = "err"; msg.textContent = "Skriv navn og telefonnummer før du sender."; return; }
-  const empty = WORDS.filter((w, i) => word(i).length < w.len).length;
-  if (empty && !confirm(`${empty} ord er ikke fylt ut. Vil du sende likevel?`)) return;
-  if (!FORM) { msg.className = "err"; msg.textContent = "Innsending er ikke satt opp ennå."; return; }
-  // Build a pre-filled Microsoft Forms link; the respondent confirms with Send in Forms.
+const btn = document.getElementById("send"), msg = document.getElementById("msg");
+function showSent() {
+  btn.disabled = true; btn.textContent = "Svarene er levert";
+  msg.className = "ok"; msg.textContent = "Takk! Svarene dine er levert. God jul!";
+}
+if (sent) showSent();
+function prefillUrl() {
   // Forms expects text values in double quotes and does not decode "+" as space, so use encodeURIComponent.
   const val = s => encodeURIComponent('"' + s.replace(/"/g, "") + '"');
   const parts = [FORM.query, FORM.navn + "=" + val(navn.value.trim()), FORM.tlf + "=" + val(tlf.value.trim())];
   WORDS.forEach((w, i) => { const q = FORM.q[w.d + w.n]; if (q) parts.push(q + "=" + val(word(i))); });
-  msg.className = "ok";
-  msg.textContent = "Åpner skjemaet med svarene dine. Trykk Send nederst der for å levere.";
-  location.href = FORM.base + "?" + parts.join("&");
+  return FORM.base + "?" + parts.join("&");
+}
+btn.addEventListener("click", async () => {
+  if (sent) return;
+  if (!navn.value.trim() || !tlf.value.trim()) { msg.className = "err"; msg.textContent = "Skriv navn og telefonnummer før du sender."; return; }
+  if (!RELAY) { location.href = prefillUrl(); return; }
+  const answers = {[FORM.navn]: navn.value.trim(), [FORM.tlf]: tlf.value.trim()};
+  WORDS.forEach((w, i) => { const q = FORM.q[w.d + w.n]; if (q) answers[q] = word(i); });
+  btn.disabled = true; btn.textContent = "Sender …"; msg.className = ""; msg.textContent = "";
+  try {
+    const res = await fetch(RELAY, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({answers, startDate: started})});
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.ok) throw new Error("status " + res.status);
+    sent = true; save(); showSent();
+  } catch (e) {
+    // Relay failed: fall back to the pre-filled Forms page, where Send must be pressed once more.
+    btn.disabled = false; btn.textContent = "Send inn svarene";
+    msg.className = "err";
+    msg.innerHTML = 'Fikk ikke levert svarene. <a href="' + prefillUrl() + '">Trykk her</a> for å åpne skjemaet med svarene dine, og trykk Send der.';
+  }
 });
 </script>
 </body>
